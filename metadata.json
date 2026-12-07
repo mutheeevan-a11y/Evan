@@ -1,0 +1,6 @@
+{
+  "name": "Linda Mwananchi Party Registry",
+  "description": "Cloud-backed membership registration, real-time civic analytics, offline field capture, and role-based access control portal for Linda Mwananchi Party.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

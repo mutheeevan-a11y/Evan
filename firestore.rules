@@ -1,0 +1,275 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'mutheeevan@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrapAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isActiveUser() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'assignedCounty', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'assignedCounty', 'status', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100 &&
+        data.role in ['admin', 'agent'] &&
+        data.assignedCounty is string && data.assignedCounty.size() >= 2 && data.assignedCounty.size() <= 64 &&
+        data.status in ['active', 'suspended'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'nationalId', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('nationalId' in data) || (data.nationalId is string && data.nationalId.size() <= 20)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data, userId) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPartyMember(data, memberId) {
+      return data.keys().hasAll([
+          'memberId', 'membershipNumber', 'fullName', 'nationalId', 'phone',
+          'county', 'constituency', 'ward', 'gender', 'ageGroup',
+          'membershipTier', 'verificationStatus', 'registeredByUid',
+          'registeredByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'memberId', 'membershipNumber', 'fullName', 'nationalId', 'phone',
+          'email', 'county', 'constituency', 'ward', 'gender', 'ageGroup',
+          'membershipTier', 'verificationStatus', 'registeredByUid',
+          'registeredByName', 'offlineCapturedAt', 'notes', 'verifiedByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.memberId is string && data.memberId.size() >= 4 && data.memberId.size() <= 64 &&
+        data.memberId == memberId && data.memberId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.membershipNumber is string && data.membershipNumber.size() >= 5 && data.membershipNumber.size() <= 32 &&
+        data.membershipNumber.matches('^LMP-[A-Z0-9\\-]+$') &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.nationalId is string && data.nationalId.size() >= 5 && data.nationalId.size() <= 20 &&
+        data.nationalId.matches('^[a-zA-Z0-9\\-]+$') &&
+        data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20 &&
+        data.phone.matches('^[+0-9\\-\\s]+$') &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        data.county is string && data.county.size() >= 2 && data.county.size() <= 64 &&
+        data.constituency is string && data.constituency.size() >= 2 && data.constituency.size() <= 64 &&
+        data.ward is string && data.ward.size() >= 2 && data.ward.size() <= 64 &&
+        data.gender in ['Female', 'Male', 'Other'] &&
+        data.ageGroup in ['18-25', '26-35', '36-50', '51+'] &&
+        data.membershipTier in ['ordinary', 'youth', 'women_league', 'life'] &&
+        data.verificationStatus in ['pending', 'verified', 'rejected'] &&
+        data.registeredByUid is string && data.registeredByUid.size() >= 1 && data.registeredByUid.size() <= 128 &&
+        data.registeredByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.registeredByName is string && data.registeredByName.size() >= 2 && data.registeredByName.size() <= 100 &&
+        (!('offlineCapturedAt' in data) || (data.offlineCapturedAt is string && data.offlineCapturedAt.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('verifiedByUid' in data) || (data.verifiedByUid is string && data.verifiedByUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['logId', 'action', 'targetId', 'actorUid', 'actorName', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['logId', 'action', 'targetId', 'actorUid', 'actorName', 'summary', 'createdAt']) &&
+        data.logId is string && data.logId.size() >= 4 && data.logId.size() <= 64 &&
+        data.logId == logId && data.logId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.action in ['member_created', 'member_verified', 'member_rejected', 'member_updated', 'member_deleted', 'role_changed', 'status_changed'] &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 100 &&
+        data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 240 &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() &&
+        isValidAdminGrant(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        (
+          (isBootstrapAdmin() && userId == request.auth.uid && incoming().grantedBy == request.auth.uid) ||
+          (isAdmin() && incoming().grantedBy == request.auth.uid)
+        );
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().status == 'active' &&
+            (incoming().role == 'agent' || (incoming().role == 'admin' && isAdmin()))
+          ) ||
+          isAdmin()
+        );
+
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'assignedCounty', 'updatedAt'])
+          ) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'assignedCounty', 'status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && docId == 'info' &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && docId == 'info' &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'nationalId', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && isVerifiedUser() && (
+        isAdmin() || existing().registeredByUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().registeredByUid == request.auth.uid
+      );
+
+      allow create: if isValidId(memberId) && isActiveUser() &&
+        isValidPartyMember(incoming(), memberId) &&
+        incoming().registeredByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().verificationStatus == 'pending' && (!('verifiedByUid' in incoming()) || incoming().verifiedByUid == '')) ||
+          (isAdmin() && incoming().verificationStatus in ['pending', 'verified'])
+        );
+
+      allow update: if isValidId(memberId) && isActiveUser() &&
+        isValidPartyMember(incoming(), memberId) &&
+        incoming().memberId == existing().memberId &&
+        incoming().membershipNumber == existing().membershipNumber &&
+        incoming().registeredByUid == existing().registeredByUid &&
+        incoming().registeredByName == existing().registeredByName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'nationalId', 'phone', 'email', 'county',
+              'constituency', 'ward', 'gender', 'ageGroup', 'membershipTier',
+              'verificationStatus', 'notes', 'verifiedByUid', 'updatedAt'
+            ])
+          ) ||
+          (existing().registeredByUid == request.auth.uid &&
+            existing().verificationStatus == 'pending' &&
+            incoming().verificationStatus == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'nationalId', 'phone', 'email', 'county',
+              'constituency', 'ward', 'gender', 'ageGroup', 'membershipTier',
+              'notes', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(memberId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isActiveUser() &&
+        isValidAuditLog(incoming(), logId) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
